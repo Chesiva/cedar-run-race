@@ -140,7 +140,7 @@ function getRoadX(z) {
 }
 
 function getRoadY(z) {
-  return Math.sin(z * 0.024) * 1.4 + Math.cos(z * 0.0105) * 0.9;
+  return Math.sin(z * 0.019) * 5.2 + Math.cos(z * 0.0085) * 4.4 + Math.sin(z * 0.045) * 1.35;
 }
 
 function getRoadAngleY(z) {
@@ -246,6 +246,15 @@ roadMat.onBeforeCompile = (shader) => {
     float gritPatch = 0.5 + 0.5 * sin(vWorldPos.z * 0.21 + vWorldPos.x * 0.45) * cos(vWorldPos.x * 0.38 - vWorldPos.z * 0.11);
     diffuseColor.rgb *= mix(1.06, 0.70, tireRuts * 0.85);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.23, 0.19), tireRuts * 0.28);
+    // Mountain Village asphalt tarmac + faded dashed centerline transition
+    float zCycle = mod(abs(vWorldPos.z), 640.0);
+    float villageMask = smoothstep(85.0, 120.0, zCycle) * (1.0 - smoothstep(355.0, 395.0, zCycle));
+    float tarmacSpan = smoothstep(0.10, 0.22, vRoadUv.x) * (1.0 - smoothstep(0.78, 0.90, vRoadUv.x));
+    float asphaltMix = villageMask * tarmacSpan;
+    vec3 tarmacCol = vec3(0.15, 0.16, 0.17) * mix(0.88, 1.12, gritPatch);
+    float dashStripe = step(0.42, fract(abs(vWorldPos.z) * 0.11)) * smoothstep(0.018, 0.005, abs(vRoadUv.x - 0.5));
+    tarmacCol = mix(tarmacCol, vec3(0.76, 0.72, 0.52), dashStripe * 0.65);
+    diffuseColor.rgb = mix(diffuseColor.rgb, tarmacCol, asphaltMix * 0.82);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.25, 0.14), clamp(edgeSoil, 0.0, 1.0) * 0.65);
     diffuseColor.rgb *= mix(0.88, 1.12, gritPatch);
     diffuseColor.rgb *= mix(1.0, 0.72, uRoadWet * 0.72);
@@ -957,7 +966,139 @@ const stoneClusterGeo = createStoneClusterGeo();
 const fallenLogGeo = createFallenLogGeo();
 const distantTreeLodGeo = createDistantTreeLodGeo();
 
-// Global GPU InstancedMeshes for the multi-layered forest & roadside props
+// Mountain Village Materials & Geometries (Cabins, Wooden Fences, Street Lamps, Turn Signs)
+const cabinRoofMat = new THREE.MeshStandardMaterial({
+  color: 0x3f2e26,
+  roughness: 0.9,
+  metalness: 0.04,
+});
+const cabinWindowMat = new THREE.MeshStandardMaterial({
+  color: 0xffd584,
+  emissive: 0xff9b28,
+  emissiveIntensity: 0.5,
+  roughness: 0.2,
+});
+const lampBulbMat = new THREE.MeshStandardMaterial({
+  color: 0xfff1cc,
+  emissive: 0xffb84d,
+  emissiveIntensity: 0.7,
+  roughness: 0.2,
+});
+const signTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#18181b';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(6, 6, 116, 116);
+  ctx.beginPath();
+  ctx.moveTo(42, 26);
+  ctx.lineTo(86, 64);
+  ctx.lineTo(42, 102);
+  ctx.lineWidth = 18;
+  ctx.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.55, metalness: 0.1 });
+
+/** Split-rail alpine wooden roadside fence (2 posts + 2 rails, 3.8m span). */
+function createWoodenFenceGeo() {
+  const parts = [];
+  const p1 = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+  p1.translate(0, 0.52, -1.75);
+  const p2 = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+  p2.translate(0, 0.52, 1.75);
+  const r1 = new THREE.BoxGeometry(0.08, 0.12, 3.85);
+  r1.translate(0, 0.82, 0);
+  const r2 = new THREE.BoxGeometry(0.08, 0.12, 3.85);
+  r2.translate(0, 0.45, 0);
+  parts.push(p1, p2, r1, r2);
+  const m = mergeGeometries(parts, false);
+  for (const g of parts) g.dispose();
+  return m;
+}
+
+/** Cozy alpine timber chalet split into body, pitched roof, and glowing window panes. */
+function createCabinGeos() {
+  const bodyParts = [];
+  const walls = new THREE.BoxGeometry(4.6, 2.7, 3.8);
+  walls.translate(0, 1.35, 0);
+  const chimney = new THREE.BoxGeometry(0.65, 4.1, 0.65);
+  chimney.translate(1.5, 2.05, -1.1);
+  const porchPostL = new THREE.BoxGeometry(0.18, 2.5, 0.18);
+  porchPostL.translate(-1.9, 1.25, 2.35);
+  const porchPostR = new THREE.BoxGeometry(0.18, 2.5, 0.18);
+  porchPostR.translate(1.9, 1.25, 2.35);
+  bodyParts.push(walls, chimney, porchPostL, porchPostR);
+  const bodyGeo = mergeGeometries(bodyParts, false);
+  for (const g of bodyParts) g.dispose();
+
+  // Pitched alpine gable roof
+  const roofShape = new THREE.Shape();
+  roofShape.moveTo(-2.75, 0);
+  roofShape.lineTo(0, 1.65);
+  roofShape.lineTo(2.75, 0);
+  roofShape.lineTo(2.55, -0.15);
+  roofShape.lineTo(0, 1.38);
+  roofShape.lineTo(-2.55, -0.15);
+  roofShape.closePath();
+  const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: 4.9, bevelEnabled: false });
+  roofGeo.translate(0, 2.65, -2.15);
+
+  const winParts = [];
+  const wFrontL = new THREE.BoxGeometry(0.85, 0.85, 0.08);
+  wFrontL.translate(-1.1, 1.45, 1.92);
+  const wFrontR = new THREE.BoxGeometry(0.85, 0.85, 0.08);
+  wFrontR.translate(1.1, 1.45, 1.92);
+  const wSideL = new THREE.BoxGeometry(0.08, 0.85, 0.95);
+  wSideL.translate(-2.32, 1.45, 0);
+  const wSideR = new THREE.BoxGeometry(0.08, 0.85, 0.95);
+  wSideR.translate(2.32, 1.45, 0);
+  winParts.push(wFrontL, wFrontR, wSideL, wSideR);
+  const windowGeo = mergeGeometries(winParts, false);
+  for (const g of winParts) g.dispose();
+
+  return { bodyGeo, roofGeo, windowGeo };
+}
+
+function createLampGeos() {
+  const postParts = [];
+  const pole = new THREE.CylinderGeometry(0.08, 0.12, 4.4, 6);
+  pole.translate(0, 2.2, 0);
+  const arm = new THREE.BoxGeometry(0.95, 0.1, 0.1);
+  arm.translate(0.42, 4.3, 0);
+  postParts.push(pole, arm);
+  const postGeo = mergeGeometries(postParts, false);
+  for (const g of postParts) g.dispose();
+  const bulbGeo = new THREE.BoxGeometry(0.28, 0.34, 0.28);
+  bulbGeo.translate(0.85, 4.1, 0);
+  return { postGeo, bulbGeo };
+}
+
+function createSignGeo() {
+  const board = new THREE.BoxGeometry(0.85, 0.85, 0.08);
+  board.translate(0, 1.65, 0);
+  const post = new THREE.CylinderGeometry(0.045, 0.055, 1.5, 6);
+  post.translate(0, 0.75, -0.02);
+  const uv = post.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.03, 0.03);
+  const m = mergeGeometries([board, post], false);
+  board.dispose();
+  post.dispose();
+  return m;
+}
+
+const fenceGeo = createWoodenFenceGeo();
+const { bodyGeo: cabinBodyGeo, roofGeo: cabinRoofGeo, windowGeo: cabinWindowGeo } = createCabinGeos();
+const { postGeo: lampPostGeo, bulbGeo: lampBulbGeo } = createLampGeos();
+const signGeo = createSignGeo();
+
+// Global GPU InstancedMeshes for the multi-layered forest & mountain village props
 const GIANT_TREES_PER_SEG = 14;
 const SPRUCE_TREES_PER_SEG = 12;
 const DISTANT_TREES_PER_SEG = 14;
@@ -967,6 +1108,10 @@ const GRASS_PER_SEG = 52;
 const BOULDERS_PER_SEG = 6;
 const STONES_PER_SEG = 16;
 const LOGS_PER_SEG = 3;
+const FENCES_PER_SEG = 10;
+const CABINS_PER_SEG = 3;
+const LAMPS_PER_SEG = 4;
+const SIGNS_PER_SEG = 2;
 
 const TOTAL_GIANTS = NUM_SEGMENTS * GIANT_TREES_PER_SEG;
 const TOTAL_SPRUCES = NUM_SEGMENTS * SPRUCE_TREES_PER_SEG;
@@ -977,6 +1122,10 @@ const TOTAL_GRASS = NUM_SEGMENTS * GRASS_PER_SEG;
 const TOTAL_BOULDERS = NUM_SEGMENTS * BOULDERS_PER_SEG;
 const TOTAL_STONES = NUM_SEGMENTS * STONES_PER_SEG;
 const TOTAL_LOGS = NUM_SEGMENTS * LOGS_PER_SEG;
+const TOTAL_FENCES = NUM_SEGMENTS * FENCES_PER_SEG;
+const TOTAL_CABINS = NUM_SEGMENTS * CABINS_PER_SEG;
+const TOTAL_LAMPS = NUM_SEGMENTS * LAMPS_PER_SEG;
+const TOTAL_SIGNS = NUM_SEGMENTS * SIGNS_PER_SEG;
 
 function makeInstanced(geo, mat, count, castShadow, receiveShadow) {
   const m = new THREE.InstancedMesh(geo, mat, count);
@@ -997,6 +1146,13 @@ const grassInstMesh = makeInstanced(mergedGrassGeo, grassTuftMat, TOTAL_GRASS, f
 const boulderInstMesh = makeInstanced(boulderGeo, boulderMat, TOTAL_BOULDERS, false, true);
 const stoneInstMesh = makeInstanced(stoneClusterGeo, stoneMat, TOTAL_STONES, false, true);
 const fallenLogInstMesh = makeInstanced(fallenLogGeo, fallenLogMat, TOTAL_LOGS, false, true);
+const fenceInstMesh = makeInstanced(fenceGeo, trunkMat, TOTAL_FENCES, false, true);
+const cabinBodyInstMesh = makeInstanced(cabinBodyGeo, trunkMat, TOTAL_CABINS, false, true);
+const cabinRoofInstMesh = makeInstanced(cabinRoofGeo, cabinRoofMat, TOTAL_CABINS, false, true);
+const cabinWinInstMesh = makeInstanced(cabinWindowGeo, cabinWindowMat, TOTAL_CABINS, false, false);
+const lampPostInstMesh = makeInstanced(lampPostGeo, trunkMat, TOTAL_LAMPS, false, true);
+const lampBulbInstMesh = makeInstanced(lampBulbGeo, lampBulbMat, TOTAL_LAMPS, false, false);
+const signInstMesh = makeInstanced(signGeo, signMat, TOTAL_SIGNS, false, true);
 
 scene.add(
   trunkInstMesh,
@@ -1009,7 +1165,14 @@ scene.add(
   grassInstMesh,
   boulderInstMesh,
   stoneInstMesh,
-  fallenLogInstMesh
+  fallenLogInstMesh,
+  fenceInstMesh,
+  cabinBodyInstMesh,
+  cabinRoofInstMesh,
+  cabinWinInstMesh,
+  lampPostInstMesh,
+  lampBulbInstMesh,
+  signInstMesh
 );
 
 const dummyObj = new THREE.Object3D();
@@ -1163,14 +1326,14 @@ function segHash(a, b, c) {
 function createForestSegment(segIndex) {
   const group = new THREE.Group();
 
-  const roadGeo = new THREE.PlaneGeometry(ROAD_WIDTH + 1.4, SEGMENT_LEN, 6, 10);
+  const roadGeo = new THREE.PlaneGeometry(ROAD_WIDTH + 1.4, SEGMENT_LEN, 6, 12);
   roadGeo.rotateX(-Math.PI / 2);
   const roadBasePos = Float32Array.from(roadGeo.attributes.position.array);
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
-  const floorGeo = new THREE.PlaneGeometry(110, SEGMENT_LEN, 15, 10);
+  const floorGeo = new THREE.PlaneGeometry(110, SEGMENT_LEN, 15, 12);
   floorGeo.rotateX(-Math.PI / 2);
   const fPosAttr = floorGeo.attributes.position;
   const fUvAttr = floorGeo.attributes.uv;
@@ -1353,6 +1516,51 @@ function createForestSegment(segIndex) {
     fallenLogInstMesh.setColorAt(idx, tempInstColor.setHSL(0.11, 0.14, 0.72 + s1 * 0.22));
   }
 
+  // 10) Mountain Village Wooden Split-Rail Fences, Alpine Cabins, Street Lamps & Curve Signs
+  const fences = [];
+  for (let i = 0; i < FENCES_PER_SEG; i++) {
+    const side = i < FENCES_PER_SEG / 2 ? -1 : 1;
+    const slot = i % (FENCES_PER_SEG / 2);
+    fences.push({
+      idx: segIndex * FENCES_PER_SEG + i,
+      localZ: -SEGMENT_LEN / 2 + (slot + 0.5) * (SEGMENT_LEN / (FENCES_PER_SEG / 2)),
+      lateral: side * (ROAD_WIDTH / 2 + 0.38),
+    });
+  }
+
+  const cabins = [];
+  for (let i = 0; i < CABINS_PER_SEG; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const s1 = segHash(segIndex, i, 31.2);
+    const s2 = segHash(segIndex, i, 33.7);
+    cabins.push({
+      idx: segIndex * CABINS_PER_SEG + i,
+      localZ: -SEGMENT_LEN / 2 + ((i + 0.5) / CABINS_PER_SEG) * SEGMENT_LEN,
+      lateral: side * (10.2 + s1 * 3.6),
+      side,
+      scale: 0.92 + s2 * 0.25,
+    });
+  }
+
+  const lamps = [];
+  for (let i = 0; i < LAMPS_PER_SEG; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    lamps.push({
+      idx: segIndex * LAMPS_PER_SEG + i,
+      localZ: -SEGMENT_LEN / 2 + ((i + 0.5) / LAMPS_PER_SEG) * SEGMENT_LEN,
+      lateral: side * (ROAD_WIDTH / 2 + 0.55),
+      side,
+    });
+  }
+
+  const signs = [];
+  for (let i = 0; i < SIGNS_PER_SEG; i++) {
+    signs.push({
+      idx: segIndex * SIGNS_PER_SEG + i,
+      localZ: -SEGMENT_LEN / 2 + (i === 0 ? -9 : 9),
+    });
+  }
+
   scene.add(group);
   return {
     group,
@@ -1369,8 +1577,19 @@ function createForestSegment(segIndex) {
     boulders,
     stones,
     logs,
+    fences,
+    cabins,
+    lamps,
+    signs,
     segZ: 0,
   };
+}
+
+function getZoneAtZ(wz) {
+  const zc = Math.abs(wz) % 640;
+  if (zc >= 95 && zc < 375) return 1; // Mountain Village
+  if (zc >= 375) return 2;             // High Alpine Ridge
+  return 0;                            // Dense Pine Forest
 }
 
 function updateSegmentAt(seg, segZ) {
@@ -1397,9 +1616,11 @@ function updateSegmentAt(seg, segZ) {
 
   for (const t of seg.giants) {
     const wz = segZ + t.localZ;
+    const hideInVillage = getZoneAtZ(wz) === 1 && Math.abs(t.lateral) < 13.5;
     dummyObj.position.set(getRoadX(wz) + t.lateral, getRoadY(wz) + getTerrainOffsetY(t.lateral, wz) - 0.22, wz);
     dummyObj.rotation.set(t.rotX, t.rotY, t.rotZ);
-    dummyObj.scale.set(t.scaleX, t.scaleY, t.scaleX);
+    if (hideInVillage) dummyObj.scale.setScalar(0);
+    else dummyObj.scale.set(t.scaleX, t.scaleY, t.scaleX);
     dummyObj.updateMatrix();
     trunkInstMesh.setMatrixAt(t.idx, dummyObj.matrix);
     pineInstMesh.setMatrixAt(t.idx, dummyObj.matrix);
@@ -1409,9 +1630,11 @@ function updateSegmentAt(seg, segZ) {
 
   for (const t of seg.spruces) {
     const wz = segZ + t.localZ;
+    const hideInVillage = getZoneAtZ(wz) === 1 && Math.abs(t.lateral) < 12.5;
     dummyObj.position.set(getRoadX(wz) + t.lateral, getRoadY(wz) + getTerrainOffsetY(t.lateral, wz) - 0.18, wz);
     dummyObj.rotation.set(t.rotX, t.rotY, t.rotZ);
-    dummyObj.scale.set(t.scaleX, t.scaleY, t.scaleX);
+    if (hideInVillage) dummyObj.scale.setScalar(0);
+    else dummyObj.scale.set(t.scaleX, t.scaleY, t.scaleX);
     dummyObj.updateMatrix();
     spruceTrunkInstMesh.setMatrixAt(t.idx, dummyObj.matrix);
     firInstMesh.setMatrixAt(t.idx, dummyObj.matrix);
@@ -1485,11 +1708,66 @@ function updateSegmentAt(seg, segZ) {
     const wz = segZ + l.localZ;
     dummyObj.position.set(getRoadX(wz) + l.lateral, getRoadY(wz) + getTerrainOffsetY(l.lateral, wz) + 0.12, wz);
     dummyObj.rotation.set(0.03, l.rotY, 0.06);
-    dummyObj.scale.setScalar(l.scale);
+    dummyObj.scale.setScalar(getZoneAtZ(wz) === 1 ? 0 : l.scale);
     dummyObj.updateMatrix();
     fallenLogInstMesh.setMatrixAt(l.idx, dummyObj.matrix);
   }
   flushInstSlice(fallenLogInstMesh, seg.logs[0].idx, seg.logs.length);
+
+  for (const fn of seg.fences) {
+    const wz = segZ + fn.localZ;
+    const z = getZoneAtZ(wz);
+    const yaw = getRoadAngleY(wz);
+    const showFence = z === 1 || Math.abs(yaw) > 0.12;
+    dummyObj.position.set(getRoadX(wz) + fn.lateral, getRoadY(wz) - 0.02, wz);
+    dummyObj.rotation.set(getRoadSlopeX(wz), yaw, 0);
+    dummyObj.scale.setScalar(showFence ? 1 : 0);
+    dummyObj.updateMatrix();
+    fenceInstMesh.setMatrixAt(fn.idx, dummyObj.matrix);
+  }
+  flushInstSlice(fenceInstMesh, seg.fences[0].idx, seg.fences.length);
+
+  for (const c of seg.cabins) {
+    const wz = segZ + c.localZ;
+    const inVillage = getZoneAtZ(wz) === 1;
+    dummyObj.position.set(getRoadX(wz) + c.lateral, getRoadY(wz) + getTerrainOffsetY(c.lateral, wz) - 0.2, wz);
+    dummyObj.rotation.set(0, getRoadAngleY(wz) + (c.side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
+    dummyObj.scale.setScalar(inVillage ? c.scale : 0);
+    dummyObj.updateMatrix();
+    cabinBodyInstMesh.setMatrixAt(c.idx, dummyObj.matrix);
+    cabinRoofInstMesh.setMatrixAt(c.idx, dummyObj.matrix);
+    cabinWinInstMesh.setMatrixAt(c.idx, dummyObj.matrix);
+  }
+  flushInstSlice(cabinBodyInstMesh, seg.cabins[0].idx, seg.cabins.length);
+  flushInstSlice(cabinRoofInstMesh, seg.cabins[0].idx, seg.cabins.length);
+  flushInstSlice(cabinWinInstMesh, seg.cabins[0].idx, seg.cabins.length);
+
+  for (const lm of seg.lamps) {
+    const wz = segZ + lm.localZ;
+    const inVillage = getZoneAtZ(wz) === 1;
+    dummyObj.position.set(getRoadX(wz) + lm.lateral, getRoadY(wz) - 0.06, wz);
+    dummyObj.rotation.set(0, lm.side < 0 ? 0 : Math.PI, 0);
+    dummyObj.scale.setScalar(inVillage ? 1 : 0);
+    dummyObj.updateMatrix();
+    lampPostInstMesh.setMatrixAt(lm.idx, dummyObj.matrix);
+    lampBulbInstMesh.setMatrixAt(lm.idx, dummyObj.matrix);
+  }
+  flushInstSlice(lampPostInstMesh, seg.lamps[0].idx, seg.lamps.length);
+  flushInstSlice(lampBulbInstMesh, seg.lamps[0].idx, seg.lamps.length);
+
+  for (const sg of seg.signs) {
+    const wz = segZ + sg.localZ;
+    const yaw = getRoadAngleY(wz);
+    const showSign = Math.abs(yaw) > 0.14;
+    const outerSide = yaw > 0 ? -1 : 1;
+    const lat = outerSide * (ROAD_WIDTH / 2 + 0.55);
+    dummyObj.position.set(getRoadX(wz) + lat, getRoadY(wz) - 0.04, wz);
+    dummyObj.rotation.set(0, yaw + (outerSide < 0 ? 0.25 : -0.25), 0);
+    dummyObj.scale.setScalar(showSign ? 1 : 0);
+    dummyObj.updateMatrix();
+    signInstMesh.setMatrixAt(sg.idx, dummyObj.matrix);
+  }
+  flushInstSlice(signInstMesh, seg.signs[0].idx, seg.signs.length);
 }
 
 const segments = [];
@@ -2668,6 +2946,8 @@ function applyLightingPreset(idx) {
   playerHeadLensMat.emissiveIntensity = p.headLensEmissive;
   cloudMat.color.setHex(p.cloudColor);
   cloudMat.opacity = p.cloudOpacity;
+  cabinWindowMat.emissiveIntensity = idx === 0 ? 0.45 : idx === 1 ? 2.1 : 3.2;
+  lampBulbMat.emissiveIntensity = idx === 0 ? 0.6 : idx === 1 ? 2.4 : 3.5;
 }
 
 function cycleLighting() {
@@ -3256,16 +3536,18 @@ function renderFrameUpdate(dt) {
 
   if (state.camMode === 0) {
     const camZ = state.playerZ + 5.5 + state.camForwardBias;
+    const targetCamY = Math.max(getRoadY(camZ) + 2.2, getRoadY(state.playerZ) + 1.95) + vibY;
     camera.position.x = damp(camera.position.x, getRoadX(camZ) + state.laneOffset * 0.76 - state.heading * 0.85, 5.5, dt) + vibX;
-    camera.position.y = damp(camera.position.y, getRoadY(camZ) + 2.1 + vibY, 8.5, dt);
+    camera.position.y = damp(camera.position.y, targetCamY, 11.5, dt);
     camera.position.z = camZ;
     const lookZ = state.playerZ - 18;
     camera.lookAt(getRoadX(lookZ) + state.laneOffset * 0.45 - state.heading * 2.2, getRoadY(lookZ) + 1.15 - state.suspPitch * 1.4, lookZ);
     camera.rotation.z = damp(camera.rotation.z, -state.vx * 0.0032 - state.suspRoll * 0.15, 6, dt);
   } else if (state.camMode === 1) {
     const camZ = state.playerZ + 8.6 + state.camForwardBias * 0.7;
+    const targetCamY = Math.max(getRoadY(camZ) + 4.2, getRoadY(state.playerZ) + 3.8) + vibY * 0.5;
     camera.position.x = damp(camera.position.x, getRoadX(camZ) + state.laneOffset * 0.65, 8.5, dt) + vibX * 0.6;
-    camera.position.y = damp(camera.position.y, getRoadY(camZ) + 4.1 + vibY * 0.5, 8.5, dt);
+    camera.position.y = damp(camera.position.y, targetCamY, 11.0, dt);
     camera.position.z = camZ;
     const lookZ = state.playerZ - 14;
     camera.lookAt(getRoadX(lookZ) + state.laneOffset * 0.4, getRoadY(lookZ) + 1.1, lookZ);
