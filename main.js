@@ -155,7 +155,7 @@ function getRoadSlopeX(z) {
 
 // Load real 1K PBR Texture Maps (color maps tagged SRGBColorSpace, normal/roughness linear)
 const texLoader = new THREE.TextureLoader();
-const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
 function loadTex(path, rx = 1, ry = 1, isColor = true) {
   const t = texLoader.load(path);
@@ -205,24 +205,25 @@ const windTimeUniform = { value: 0.0 };
 const sunDappleUniform = { value: 0.92 };
 
 const roadMat = new THREE.MeshStandardMaterial({
-  map: loadTex('./assets/textures/gravel_road_diff.jpg', 3.2, 10.0, true),
-  normalMap: loadTex('./assets/textures/gravel_road_nor.jpg', 3.2, 10.0, false),
-  normalScale: new THREE.Vector2(1.75, 1.75),
-  roughnessMap: loadTex('./assets/textures/gravel_road_rough.jpg', 3.2, 10.0, false),
-  color: 0xa8a59c,
+  map: loadTex('./assets/textures/gravel_road_diff.jpg', 4.0, 12.5, true),
+  normalMap: loadTex('./assets/textures/gravel_road_nor.jpg', 4.0, 12.5, false),
+  normalScale: new THREE.Vector2(2.1, 2.1),
+  roughnessMap: loadTex('./assets/textures/gravel_road_rough.jpg', 4.0, 12.5, false),
+  color: 0xaba79d,
   alphaMap: roadAlphaTex,
   transparent: true,
   depthWrite: false,
   polygonOffset: true,
   polygonOffsetFactor: -2,
-  roughness: 0.94,
+  roughness: 0.92,
   metalness: 0.02,
-  envMapIntensity: 0.34,
+  envMapIntensity: 0.38,
 });
-roadMat.customProgramCacheKey = () => 'forest-road-v2';
+roadMat.customProgramCacheKey = () => 'forest-road-v3';
 roadMat.onBeforeCompile = (shader) => {
   shader.uniforms.uRoadWet = roadWetUniform;
   shader.uniforms.uSunDapple = sunDappleUniform;
+  shader.uniforms.uSkyHorizon = skyUniforms.uHorizon;
   shader.vertexShader = `varying vec3 vWorldPos;\nvarying vec2 vRoadUv;\n` + shader.vertexShader;
   shader.vertexShader = shader.vertexShader.replace(
     '#include <begin_vertex>',
@@ -231,7 +232,7 @@ roadMat.onBeforeCompile = (shader) => {
     vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
   );
   shader.fragmentShader =
-    `uniform float uRoadWet;\nuniform float uSunDapple;\nvarying vec3 vWorldPos;\nvarying vec2 vRoadUv;\n` +
+    `uniform float uRoadWet;\nuniform float uSunDapple;\nuniform vec3 uSkyHorizon;\nvarying vec3 vWorldPos;\nvarying vec2 vRoadUv;\n` +
     shader.fragmentShader;
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <map_fragment>',
@@ -243,14 +244,21 @@ roadMat.onBeforeCompile = (shader) => {
     float tireRuts = clamp(dL * dL + dR * dR, 0.0, 1.0);
     float edgeSoil = smoothstep(0.16, 0.02, vRoadUv.x) + smoothstep(0.84, 0.98, vRoadUv.x);
     float gritPatch = 0.5 + 0.5 * sin(vWorldPos.z * 0.21 + vWorldPos.x * 0.45) * cos(vWorldPos.x * 0.38 - vWorldPos.z * 0.11);
-    diffuseColor.rgb *= mix(1.06, 0.72, tireRuts * 0.85);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.23, 0.19), tireRuts * 0.26);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.24, 0.14), clamp(edgeSoil, 0.0, 1.0) * 0.62);
-    diffuseColor.rgb *= mix(0.90, 1.10, gritPatch);
-    diffuseColor.rgb *= mix(1.0, 0.76, uRoadWet * 0.7);
+    diffuseColor.rgb *= mix(1.06, 0.70, tireRuts * 0.85);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.23, 0.19), tireRuts * 0.28);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.25, 0.14), clamp(edgeSoil, 0.0, 1.0) * 0.65);
+    diffuseColor.rgb *= mix(0.88, 1.12, gritPatch);
+    diffuseColor.rgb *= mix(1.0, 0.72, uRoadWet * 0.72);
+    if (uRoadWet > 0.01) {
+      float pn = sin(vWorldPos.x * 1.35 + vWorldPos.z * 0.42) * cos(vWorldPos.z * 0.29 - vWorldPos.x * 0.75);
+      float puddleMask = smoothstep(0.18, 0.62, pn * 0.75 + tireRuts * 0.45) * uRoadWet;
+      vec3 rView = normalize(cameraPosition - vWorldPos);
+      float fresnel = pow(1.0 - max(rView.y, 0.05), 3.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, uSkyHorizon * 0.92, puddleMask * (0.22 + 0.55 * fresnel));
+    }
     float canopyRaw = sin(vWorldPos.z * 0.14 + vWorldPos.x * 0.22) * cos(vWorldPos.z * 0.09 - vWorldPos.x * 0.19);
     float dapple = smoothstep(-0.12, 0.52, canopyRaw);
-    diffuseColor.rgb *= mix(1.0, mix(0.76, 1.24, dapple), uSunDapple);`
+    diffuseColor.rgb *= mix(1.0, mix(0.78, 1.26, dapple), uSunDapple);`
   );
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <roughnessmap_fragment>',
@@ -302,19 +310,19 @@ floorMat.onBeforeCompile = (shader) => {
   );
 };
 
-const barkDiffTex = loadTex('./assets/textures/japanese_cedar_bark_diff.jpg', 2, 5, true);
-const barkNorTex = loadTex('./assets/textures/japanese_cedar_bark_nor.jpg', 2, 5, false);
-const barkRoughTex = loadTex('./assets/textures/japanese_cedar_bark_rough.jpg', 2, 5, false);
+const barkDiffTex = loadTex('./assets/textures/japanese_cedar_bark_diff.jpg', 3, 7, true);
+const barkNorTex = loadTex('./assets/textures/japanese_cedar_bark_nor.jpg', 3, 7, false);
+const barkRoughTex = loadTex('./assets/textures/japanese_cedar_bark_rough.jpg', 3, 7, false);
 
 const trunkMat = new THREE.MeshStandardMaterial({
   map: barkDiffTex,
   normalMap: barkNorTex,
-  normalScale: new THREE.Vector2(1.45, 1.45),
+  normalScale: new THREE.Vector2(1.85, 1.85),
   roughnessMap: barkRoughTex,
-  color: 0xa49686,
-  roughness: 0.96,
+  color: 0xb6a796,
+  roughness: 0.94,
   metalness: 0.0,
-  envMapIntensity: 0.2,
+  envMapIntensity: 0.28,
 });
 
 const fallenLogMat = new THREE.MeshStandardMaterial({
@@ -394,12 +402,15 @@ firTex.wrapS = firTex.wrapT = THREE.ClampToEdgeWrapping;
 fernTex.wrapS = fernTex.wrapT = THREE.ClampToEdgeWrapping;
 grassTuftTex.wrapS = grassTuftTex.wrapT = THREE.ClampToEdgeWrapping;
 
-/** Adds GPU wind-sway vertex shader to instanced foliage with distinct shader cache key. */
+/** Adds GPU wind-sway vertex shader & subsurface sunlight translucency to instanced foliage. */
 function applyFoliageWindMat(mat, swayAmp, swayFreq, heightNorm, cacheKey) {
-  mat.customProgramCacheKey = () => cacheKey;
+  mat.customProgramCacheKey = () => cacheKey + '-sss';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windTimeUniform;
-    shader.vertexShader = `uniform float uWindTime;\n` + shader.vertexShader;
+    shader.uniforms.uSunDir = skyUniforms.uSunDir;
+    shader.uniforms.uSunDapple = sunDappleUniform;
+    shader.vertexShader =
+      `uniform float uWindTime;\nvarying vec3 vFoliageWorldPos;\n` + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
@@ -412,7 +423,22 @@ function applyFoliageWindMat(mat, swayAmp, swayFreq, heightNorm, cacheKey) {
       float phase = uWindTime * ${swayFreq.toFixed(2)} + wInst.x * 0.37 + wInst.z * 0.23;
       float gust = sin(phase) + 0.45 * cos(phase * 1.85 + transformed.x * 0.6);
       transformed.x += gust * ${swayAmp.toFixed(4)} * swayWeight;
-      transformed.z += cos(phase * 0.82) * ${(swayAmp * 0.55).toFixed(4)} * swayWeight;`
+      transformed.z += cos(phase * 0.82) * ${(swayAmp * 0.55).toFixed(4)} * swayWeight;
+      vec4 fWp = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        fWp = instanceMatrix * fWp;
+      #endif
+      vFoliageWorldPos = (modelMatrix * fWp).xyz;`
+    );
+    shader.fragmentShader =
+      `uniform vec3 uSunDir;\nuniform float uSunDapple;\nvarying vec3 vFoliageWorldPos;\n` +
+      shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `vec3 fViewDir = normalize(cameraPosition - vFoliageWorldPos);
+      float sss = pow(clamp(dot(fViewDir, -normalize(uSunDir)), 0.0, 1.0), 2.4);
+      gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.45, 0.65, 0.20) * sss * uSunDapple * 0.85;
+      #include <dithering_fragment>`
     );
   };
 }
@@ -2541,43 +2567,43 @@ document.addEventListener('visibilitychange', () => {
 const LIGHTING_PRESETS = [
   {
     bg: 0xcfd9d4,
-    zenith: 0x7d9bb0,
-    fog: 0xc5d0cb,
-    fogDensity: 0.0064,
-    hemiSky: 0xcbe0d8,
-    hemiGround: 0x0d150c,
-    hemiInt: 0.44,
-    sunColor: 0xffebc9,
-    sunInt: 2.85,
+    zenith: 0x7699b2,
+    fog: 0xc4d1cb,
+    fogDensity: 0.0058,
+    hemiSky: 0xd4e8e2,
+    hemiGround: 0x1b2817,
+    hemiInt: 0.56,
+    sunColor: 0xffe4b5,
+    sunInt: 3.15,
     sunOffset: [20, 22, 8],
-    sunGlowAmt: 0.36,
-    sunDapple: 0.92,
-    envInt: 0.72,
-    exposure: 0.94,
-    beamOpacity: 0.25,
+    sunGlowAmt: 0.42,
+    sunDapple: 0.95,
+    envInt: 0.84,
+    exposure: 0.98,
+    beamOpacity: 0.28,
     beamColor: 0xffe6b3,
     headSpotInt: 0,
     headConeOpacity: 0.04,
     headLensEmissive: 0.5,
-    cloudColor: 0xd9e3de,
-    cloudOpacity: 0.5,
+    cloudColor: 0xdce6e1,
+    cloudOpacity: 0.52,
   },
   {
     bg: 0xd9b392,
     zenith: 0x5c6d8e,
     fog: 0xcc9f7c,
-    fogDensity: 0.007,
-    hemiSky: 0xf7cfa8,
-    hemiGround: 0x1a140e,
-    hemiInt: 0.46,
-    sunColor: 0xffa657,
-    sunInt: 3.15,
+    fogDensity: 0.0066,
+    hemiSky: 0xf8c99c,
+    hemiGround: 0x221712,
+    hemiInt: 0.54,
+    sunColor: 0xff9b42,
+    sunInt: 3.45,
     sunOffset: [25, 13, 8],
-    sunGlowAmt: 0.54,
+    sunGlowAmt: 0.64,
     sunDapple: 1.0,
-    envInt: 0.65,
-    exposure: 0.94,
-    beamOpacity: 0.36,
+    envInt: 0.76,
+    exposure: 0.98,
+    beamOpacity: 0.38,
     beamColor: 0xffb86c,
     headSpotInt: 45,
     headConeOpacity: 0.14,
@@ -2589,20 +2615,20 @@ const LIGHTING_PRESETS = [
     bg: 0x0e1620,
     zenith: 0x060a12,
     fog: 0x101924,
-    fogDensity: 0.011,
-    hemiSky: 0x2c425c,
-    hemiGround: 0x060a08,
-    hemiInt: 0.35,
-    sunColor: 0x8fb4dc,
-    sunInt: 0.55,
+    fogDensity: 0.0105,
+    hemiSky: 0x355070,
+    hemiGround: 0x0a100c,
+    hemiInt: 0.42,
+    sunColor: 0x8ab8eb,
+    sunInt: 0.65,
     sunOffset: [-14, 24, 12],
-    sunGlowAmt: 0.12,
+    sunGlowAmt: 0.16,
     sunDapple: 0.0,
-    envInt: 0.22,
-    exposure: 0.98,
+    envInt: 0.28,
+    exposure: 1.02,
     beamOpacity: 0.0,
-    beamColor: 0x8fb4dc,
-    headSpotInt: 140,
+    beamColor: 0x8ab8eb,
+    headSpotInt: 165,
     headConeOpacity: 0.28,
     headLensEmissive: 2.6,
     cloudColor: 0x243140,
