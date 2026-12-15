@@ -1,0 +1,47 @@
+{
+  "project": "Cedar Run — 3D Forest Car Race",
+  "assets": [
+    {
+      "name": "gravel_road_1k",
+      "files": ["textures/gravel_road_diff.jpg", "textures/gravel_road_nor.jpg", "textures/gravel_road_rough.jpg"],
+      "source": "https://polyhaven.com/a/gravel_road",
+      "license": "CC0"
+    },
+    {
+      "name": "forest_leaves_02_1k",
+      "files": ["textures/forest_leaves_02_diff.jpg", "textures/forest_leaves_02_nor.jpg", "textures/forest_leaves_02_rough.jpg"],
+      "source": "https://polyhaven.com/a/forest_leaves_02",
+      "license": "CC0"
+    },
+    {
+      "name": "japanese_cedar_bark_1k",
+      "files": ["textures/japanese_cedar_bark_diff.jpg", "textures/japanese_cedar_bark_nor.jpg", "textures/japanese_cedar_bark_rough.jpg"],
+      "source": "https://polyhaven.com/a/japanese_cedar_bark",
+      "license": "CC0"
+    },
+    {
+      "name": "boulder_01_1k",
+      "files": ["textures/boulder_01_diff.jpg", "textures/boulder_01_nor.jpg", "textures/boulder_01_rough.jpg"],
+      "source": "https://polyhaven.com/a/boulder_01",
+      "license": "CC0"
+    },
+    {
+      "name": "forest_slope_1k.hdr",
+      "files": ["forest_slope_1k.hdr"],
+      "source": "https://polyhaven.com/a/forest_slope",
+      "license": "CC0"
+    },
+    {
+      "name": "ferrari.glb + ferrari_hero_lod.glb + ferrari_ai_lod.glb + ferrari_ao_alpha.png",
+      "files": ["models/ferrari.glb", "models/ferrari_hero_lod.glb", "models/ferrari_ai_lod.glb", "models/ferrari_ao_alpha.png"],
+      "source": "https://github.com/mrdoob/three.js/tree/r187/examples/models/gltf",
+      "license": "MIT / Three.js Examples"
+    },
+    {
+      "name": "pine_bough.png, fir_bough.png, woodland_fern.png, grass_tuft.png",
+      "files": ["textures/pine_bough.png", "textures/fir_bough.png", "textures/woodland_fern.png", "textures/grass_tuft.png"],
+      "source": "Generated via image-generator and alpha-matted with QA pass",
+      "license": "Project Generated"
+    }
+  ]
+}
