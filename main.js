@@ -2421,11 +2421,90 @@ function optimizeCarHierarchy(root, isPlayerHero) {
   }
 }
 
-gltfLoader.load('./assets/models/ferrari_hero_lod.glb', (gltf) => {
-  const ferrariRoot = gltf.scene;
-  optimizeCarHierarchy(ferrariRoot, true);
+const carTemplates = { ferrari: null, supra: null };
+let selectedCarKey = 'supra';
 
-  const pInst = buildFerrariInstance(ferrariRoot, 0xe5e9ef, true, true);
+function buildSupraInstance(sourceScene, castCarShadow) {
+  const model = sourceScene.clone(true);
+  const wheels = [];
+  const wheelSteerHolders = [];
+  const frontWheelPivots = [];
+  const supraGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f1a22,
+    metalness: 0.12,
+    roughness: 0.04,
+    clearcoat: 1.0,
+    ior: 1.52,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+    envMapIntensity: 1.5,
+  });
+
+  model.traverse((node) => {
+    if (!node.isMesh) return;
+    const nName = (node.name || '').toLowerCase();
+    node.castShadow = castCarShadow && nName === 'carbody';
+    node.receiveShadow = true;
+
+    const mapMat = (mat) => {
+      const mName = (mat?.name || '').toLowerCase();
+      if (mName.includes('suprapaint')) {
+        const cloned = mat.clone();
+        cloned.clearcoat = 1.0;
+        cloned.clearcoatRoughness = 0.04;
+        cloned.envMapIntensity = 1.45;
+        return cloned;
+      }
+      if (mName.includes('taillight')) return playerTailLensMat;
+      if (mName.includes('headlight')) return playerHeadLensMat;
+      if (mName.includes('tintedglass')) return supraGlassMat;
+      if (mName.includes('redcaliper')) return bremboCaliperMat;
+      if (mName.includes('rubbertire')) return rubberTireMat;
+      if (mName.includes('blacktrim')) return carbonFiberMat;
+      if (mName.includes('chromesilver')) return nName.startsWith('wheel_') ? alloyRimMat : chromePolishedMat;
+      return mat;
+    };
+
+    node.material = Array.isArray(node.material) ? node.material.map(mapMat) : mapMat(node.material);
+  });
+
+  for (const wName of ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR']) {
+    const w = model.getObjectByName(wName);
+    if (!w) continue;
+    wheels.push(w);
+    const holder = new THREE.Group();
+    holder.position.copy(w.position);
+    holder.userData.baseY = w.position.y;
+    w.position.set(0, 0, 0);
+    w.parent.add(holder);
+    holder.add(w);
+    wheelSteerHolders.push(holder);
+    if (wName === 'Wheel_FL' || wName === 'Wheel_FR') frontWheelPivots.push(holder);
+  }
+
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const s = 4.1 / Math.max(size.z, 0.1);
+  model.scale.setScalar(s);
+  const scaledBox = new THREE.Box3().setFromObject(model);
+  model.position.y = -scaledBox.min.y;
+
+  return {
+    model,
+    wheels,
+    wheelSteerHolders,
+    frontWheelPivots,
+    steeringWheel: null,
+    cockpitEye: { x: -0.32, y: 1.04, z: -0.14 },
+    glassMat: supraGlassMat,
+  };
+}
+
+function applyPlayerCar(key) {
+  const tpl = carTemplates[key];
+  if (!tpl) return;
+  const pInst = key === 'supra' ? buildSupraInstance(tpl, true) : buildFerrariInstance(tpl, 0xe5e9ef, true, true);
   playerMesh.bodyGroup.clear();
   playerMesh.fallbackWheelsGroup.clear();
   playerMesh.bodyGroup.add(pInst.model);
@@ -2438,6 +2517,29 @@ gltfLoader.load('./assets/models/ferrari_hero_lod.glb', (gltf) => {
   playerMesh.steeringWheel = pInst.steeringWheel;
   playerMesh.cockpitEye = pInst.cockpitEye;
   playerMesh.glassMat = pInst.glassMat;
+}
+
+const pickSupra = document.getElementById('pickSupra');
+const pickFerrari = document.getElementById('pickFerrari');
+function selectCar(key) {
+  selectedCarKey = key;
+  pickSupra?.classList.toggle('active', key === 'supra');
+  pickFerrari?.classList.toggle('active', key === 'ferrari');
+  applyPlayerCar(key);
+}
+pickSupra?.addEventListener('click', () => selectCar('supra'));
+pickFerrari?.addEventListener('click', () => selectCar('ferrari'));
+
+gltfLoader.load('./assets/models/ferrari_hero_lod.glb', (gltf) => {
+  const ferrariRoot = gltf.scene;
+  optimizeCarHierarchy(ferrariRoot, true);
+  carTemplates.ferrari = ferrariRoot;
+  if (selectedCarKey === 'ferrari' || !carTemplates.supra) applyPlayerCar('ferrari');
+});
+
+gltfLoader.load('./assets/models/orange_supra.glb', (gltf) => {
+  carTemplates.supra = gltf.scene;
+  if (selectedCarKey === 'supra') applyPlayerCar('supra');
 });
 
 // Upgrade all 5 AI rival cars with optimized Draco LOD Ferrari GLB (no box placeholders!)
