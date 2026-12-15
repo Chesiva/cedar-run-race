@@ -2307,6 +2307,9 @@ const trackerPanel = document.getElementById('trackerPanel');
 const nitroVignette = document.getElementById('nitroVignette');
 const lapToast = document.getElementById('lapToast');
 const btnCam = document.getElementById('btnCam');
+const btnFullscreen = document.getElementById('btnFullscreen');
+const iconFsEnter = document.getElementById('iconFsEnter');
+const iconFsExit = document.getElementById('iconFsExit');
 const btnRadar = document.getElementById('btnRadar');
 const btnLight = document.getElementById('btnLight');
 const btnRain = document.getElementById('btnRain');
@@ -2692,6 +2695,32 @@ btnCam.addEventListener('click', cycleCamera);
 btnRadar.addEventListener('click', () => {
   trackerPanel.classList.toggle('hidden');
 });
+
+function syncFullscreenUi() {
+  const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  iconFsEnter.classList.toggle('hidden', isFs);
+  iconFsExit.classList.toggle('hidden', !isFs);
+  btnFullscreen.classList.toggle('active', isFs);
+  syncSize();
+}
+
+function toggleFullscreen() {
+  const docEl = document.documentElement;
+  const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  try {
+    if (!isFs) {
+      const req = docEl.requestFullscreen?.({ navigationUI: 'hide' }) || docEl.webkitRequestFullscreen?.();
+      if (req && typeof req.catch === 'function') req.catch(() => {});
+    } else {
+      const exit = document.exitFullscreen?.() || document.webkitExitFullscreen?.();
+      if (exit && typeof exit.catch === 'function') exit.catch(() => {});
+    }
+  } catch {}
+}
+
+btnFullscreen.addEventListener('click', toggleFullscreen);
+document.addEventListener('fullscreenchange', syncFullscreenUi);
+document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
 
 function startGame() {
   initAudio();
